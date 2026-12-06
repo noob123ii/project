@@ -495,18 +495,9 @@ namespace iiMenu.Mods
         public static bool noclip;
         private static bool noclipHeld;
         private static bool noclipFlyHeld;
-        private static NoclipSaved noclipSaved;
-
-        [Flags]
-        private enum NoclipSaved : byte
-        {
-            None = 0,
-            Body = 1,
-            Head = 2,
-            Detect = 3
-        }
         private static LayerMask noclipLocomotionLayers;
         private static bool noclipLocomotionLayersSaved;
+        private static readonly List<Collider> noclipIgnored = new List<Collider>();
 
         private static void SetNoclip(bool noclipHeldNow, bool noclipFlyHeldNow)
         {
@@ -531,28 +522,92 @@ namespace iiMenu.Mods
                     noclipLocomotionLayersSaved = true;
                 }
                 GTPlayer.Instance.locomotionEnabledLayers = 0;
-                noclipSaved = NoclipSaved.None;
-                if (body != null && body.enabled) noclipSaved |= NoclipSaved.Body;
-                if (head != null && head.enabled) noclipSaved |= NoclipSaved.Head;
-                if (rb != null && rb.detectCollisions) noclipSaved |= NoclipSaved.Detect;
-
-                if (body != null) body.enabled = false;
-                if (head != null) head.enabled = false;
-                if (rb != null)
-                    rb.detectCollisions = false;
+                ApplyNoclipCollision(body, head, rb);
             }
             else
             {
                 GTPlayer.Instance.locomotionEnabledLayers = noclipLocomotionLayersSaved && noclipLocomotionLayers != 0 ? noclipLocomotionLayers : (LayerMask)NoInvisLayerMask();
                 noclipLocomotionLayersSaved = false;
 
-                if (body != null) body.enabled = noclipSaved.HasFlag(NoclipSaved.Body);
-                if (head != null) head.enabled = noclipSaved.HasFlag(NoclipSaved.Head);
-                if (rb != null)
-                    rb.detectCollisions = noclipSaved.HasFlag(NoclipSaved.Detect);
-
+                ClearNoclipCollision(body, head);
                 GTPlayer.Instance.ForceRigidBodySync();
             }
+        }
+
+        private static bool PlatformsActive() =>
+            Buttons.GetIndex("Platforms") != null && Buttons.GetIndex("Platforms").enabled;
+
+        private static bool IsPlatformCollider(Collider collider)
+        {
+            for (Transform current = collider.transform; current != null; current = current.parent)
+            {
+                if (current == leftplat || current == rightplat)
+                    return true;
+            }
+
+            if (frozonicPlatforms.TryGetValue(true, out List<GameObject> leftPlatforms) && ContainsPlatform(leftPlatforms, collider))
+                return true;
+
+            if (frozonicPlatforms.TryGetValue(false, out List<GameObject> rightPlatforms) && ContainsPlatform(rightPlatforms, collider))
+                return true;
+
+            return collider.GetComponent<GorillaSurfaceOverride>() != null && collider.name.IndexOf("platform", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool ContainsPlatform(List<GameObject> platforms, Collider collider)
+        {
+            for (int i = 0; i < platforms.Count; i++)
+            {
+                GameObject platform = platforms[i];
+                if (platform != null && collider.transform.IsChildOf(platform.transform))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static void ApplyNoclipCollision(Collider body, Collider head, Rigidbody rb)
+        {
+            if (body == null || head == null)
+                return;
+
+            bool keepPlatforms = PlatformsActive();
+            noclipIgnored.Clear();
+
+            Collider[] colliders = UnityEngine.Object.FindObjectsByType<Collider>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                Collider collider = colliders[i];
+                if (collider == null || !collider.enabled)
+                    continue;
+                if (collider == body || collider == head)
+                    continue;
+                if (rb != null && collider.attachedRigidbody == rb)
+                    continue;
+                if (collider.transform.IsChildOf(GorillaTagger.Instance.transform))
+                    continue;
+                if (keepPlatforms && IsPlatformCollider(collider))
+                    continue;
+
+                Physics.IgnoreCollision(body, collider, true);
+                Physics.IgnoreCollision(head, collider, true);
+                noclipIgnored.Add(collider);
+            }
+        }
+
+        private static void ClearNoclipCollision(Collider body, Collider head)
+        {
+            for (int i = 0; i < noclipIgnored.Count; i++)
+            {
+                Collider collider = noclipIgnored[i];
+                if (collider == null)
+                    continue;
+
+                if (body != null) Physics.IgnoreCollision(body, collider, false);
+                if (head != null) Physics.IgnoreCollision(head, collider, false);
+            }
+
+            noclipIgnored.Clear();
         }
 
         public static void DisableNoclip()
@@ -7078,4 +7133,5 @@ namespace iiMenu.Mods
         }
     }
 }
+
 
